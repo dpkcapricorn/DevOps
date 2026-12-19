@@ -137,7 +137,8 @@ def write_report(output, periods, funds, changes, quotes, extra, factors):
     return summary
 
 
-def run(month, database, output):
+def disclosures(month, database=None):
+    """Load the same matched scheme universe for every screen."""
     previous = previous_month(month)
     periods = (previous.strftime("%Y-%m"), month.strftime("%Y-%m"))
     funds = sources.scheme_list(sources.get(sources.AMFI).content.decode("utf-8-sig"))
@@ -156,6 +157,11 @@ def run(month, database, output):
         raise ValueError(f"Only {len(changes)}/{len(funds)} pairs available in the archive for "
                          f"{periods[1]}. Check release availability and retry.")
     extra = sources.supplement(funds, changes, previous, month, factors)
+    return periods, funds, changes, quotes, extra, factors
+
+
+def run(month, database, output):
+    periods, funds, changes, quotes, extra, factors = disclosures(month, database)
     return write_report(output / periods[1], periods, funds, changes, quotes, extra, factors)
 
 
