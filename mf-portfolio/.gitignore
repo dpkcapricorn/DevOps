@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.db
+*.db.zst
+*.zip
+history/*
+!history/2026-11/

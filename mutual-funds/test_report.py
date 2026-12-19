@@ -35,6 +35,10 @@ class MonthlyReportTests(unittest.TestCase):
             </tbody></table>"""
         month = date(2026, 11, 1)
         factors = sources.action_factors(html, month)
+        self.assertEqual(sources.action_factors(html, month, after=date(2026, 11, 2),
+                                                through=date(2026, 11, 5)), {"B": 5})
+        self.assertEqual(sources.action_factors(html, month, through=date(2026, 11, 4)),
+                         {"A": 2})
         self.assertEqual(sources.compare({"A": 10, "B": 5, "C": 7},
                                          {"A": 20, "B": 28, "D": 1}, factors),
                          [Change("B", 3, False), Change("C", -7, False), Change("D", 1, True)])

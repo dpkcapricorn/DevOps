@@ -71,6 +71,11 @@ def scheme_list(text):
 def exchange(month):
     """Use the final trading session, walking back over holidays and weekends."""
     day = (month.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return latest_close(day)[1]
+
+
+def latest_close(day):
+    """Return the actual session date along with its equity prices."""
     for offset in range(8):
         session = day - timedelta(days=offset)
         url = ("https://archives.nseindia.com/content/cm/"
@@ -91,12 +96,12 @@ def exchange(month):
                 }
         if len(result) < 1000:
             raise ValueError(f"Incomplete NSE trading file: {session}")
-        return result
-    raise ValueError(f"No month-end NSE file for {month:%Y-%m}")
+        return session, result
+    raise ValueError(f"No NSE close in the eight days ending {day}")
 
 
-def action_factors(html, month):
-    """Translate the previous month's share counts to post-action units."""
+def action_factors(html, month, *, after=None, through=None):
+    """Share multipliers in this month, optionally limited to (after, through]."""
     soup = BeautifulSoup(html, "html.parser")
     period = month.strftime("%b %Y")
     tables = [t for t in soup.select("table") if "Ex-date" in t.get_text()]
@@ -114,6 +119,10 @@ def action_factors(html, month):
         if not cells[3].endswith(period):
             continue
         seen += 1
+        if after or through:
+            ex_date = month.replace(day=int(cells[3].split()[0]))
+            if (after and ex_date <= after) or (through and ex_date > through):
+                continue
         link = row.select_one('a[href^="/stocks/"]')
         if not link:
             continue
