@@ -68,8 +68,8 @@ def plan(months, day, prices, book, settings):
     if missing:
         raise ValueError("No current quote. Check renames, suspensions or corporate actions: "
                          + ", ".join(missing))
-    if any(p.last > day for p in book.holdings.values()):
-        raise ValueError("Refresh closing prices after the latest broker fill to revalue holdings.")
+    newer = {x: p.price for x, p in book.holdings.items() if p.last > day}
+    prices = prices | newer
     if not picks:
         raise ValueError("No qualifying stocks. Verify the disclosures before planning.")
     targets, pooled, cap = size(picks, prices, settings)
@@ -95,6 +95,8 @@ def plan(months, day, prices, book, settings):
         gain = round((price * owned / p.cost - 1) * 100, 2) if p else None
         alerts = []
         ranks = picks.get(x, [])
+        if x in newer:
+            alerts.append(f"Fill price · {p.last}")
         if x in sellers:
             alerts.append("Most sold: " + ", ".join(sellers[x]))
         if any(s.net < 0 for _, _, s in ranks):
@@ -114,7 +116,7 @@ def plan(months, day, prices, book, settings):
                                 else f"{c}: {s.buyers} buyers, {len(s.sold)} sellers"
                                 for c, _, s in ranks)
         rows.append({"Action": action, "Ticker": x, "Held": owned, "Target": target,
-                     "Change": delta, "Close ₹": price / 100, "Trade ₹": abs(value) / 100,
+                     "Change": delta, "Price ₹": price / 100, "Trade ₹": abs(value) / 100,
                      "Est. fee ₹": fee / 100, "Review": " · ".join(alerts), "Reason": reason,
                      "Prior rank": ", ".join(f"{c} {r}" for c, r, _ in old.get(x, [])),
                      "Rank": ", ".join(f"{c} {r}" for c, r, _ in ranks),

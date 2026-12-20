@@ -20,7 +20,9 @@ def paise(rupees):
 
 
 @contextmanager
-def connect(folder=DATA):
+def connect(folder=None):
+    if folder is None:
+        folder = DATA
     folder.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(folder / "portfolio.sqlite3", timeout=10)) as db:
         db.row_factory = sqlite3.Row
