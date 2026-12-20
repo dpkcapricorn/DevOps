@@ -1,45 +1,107 @@
-# Indian mutual fund paper portfolio
+# Fund Ledger · Indian mutual fund portfolio tracker
 
-Follow one basket from each month's published scheme portfolios. This is a paper
-experiment, not a trading service. It places no orders and needs no API keys.
+Plan monthly changes from public mutual fund disclosures and track what you
+actually trade at your broker. There is no broker connection, login or order
+submission. The starting selection is **November 2026**, priced at the
+**18 December 2026 NSE close (IST)**. Your account starts empty.
 
-**Start here:** [November 2026 results](history/2026-11/report.md) ·
-[CSV with the individual funds](history/2026-11/portfolio.csv).
-The first reference is the **18 December 2026 NSE close (IST)**, the last
-available close when the screen was run. These are reference prices, not fills.
-The next run is **12 January 2027 IST, after NSE publishes the close**.
-If the 12th is a holiday or the data is late, retry after the next available close.
+## Run on a PC
 
-## Local setup
+1. Install [Python 3.12](https://www.python.org/downloads/) with pip. On
+   Windows include the Python launcher and add Python to PATH. On Debian/Ubuntu
+   install the matching `python3-venv` package.
+2. Extract the whole ZIP into a writable folder. Open `mf-portfolio/`.
+   In a full DevOps checkout keep the sibling `mutual-funds/` directory.
+   The standalone ZIP already contains the two shared readers.
+3. **Windows:** double-click `start.bat`. **macOS/Linux:** in this folder
+   run `sh start.sh`. The launcher creates `.venv/` and installs packages on
+   first use and when requirements change. Internet is needed for installation
+   and data refreshes, not for browsing saved data or the historical backtest.
+4. Keep the terminal open. If your browser doesn't open, visit the local URL
+   printed there (normally `http://127.0.0.1:8501`). Stop with Ctrl+C.
+   Start the same way next time. If you move the folder, recreate `.venv/`.
 
-Use Python 3.12. In the DevOps repository, enter `mf-portfolio/`, leaving
-`mutual-funds/` beside it for the shared data readers. **For a standalone copy**,
-run `python3 export.py` from this directory (`py -3.12 export.py` on Windows).
-Extract `mf-portfolio.zip` anywhere and enter its `mf-portfolio/` directory.
-It includes the readers and November baseline, not your later local history.
-You can run the following commands in either version.
+## Monthly checklist
 
-Linux/macOS:
+Review on the first NSE trading day **on or after the 12th, around 7 PM IST**.
+For the bundled example, the next review is **12 January 2027 IST**, comparing
+December with November. The disclosure deadline does not guarantee that the
+archive, supplemental comparisons or closing prices are ready.
 
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python portfolio.py
-```
+1. **Monthly data → Fetch disclosures** in the sidebar. Check coverage,
+   exclusions, month and quote date, then **Save reviewed disclosures**.
+   Allow several GB of temporary disk space. Retry later if data is incomplete.
+   You can fetch the prior two months individually for missing trend columns.
+   **Refresh prices** saves a closing-price checkpoint without changing picks.
+2. **Fund activity** shows the top ten buys, sales or new positions per fund
+   category, three months of buyer counts and the scheme names for each ticker.
+3. **Settings** controls picks per category (1–10), company cap, estimated
+   charges, coverage and review alerts. Set **Maximum investment ₹ → Update
+   limit** in the sidebar whenever your budget changes. It means the desired
+   total allocation, including shares already held. It does not add cash.
+4. **Monthly actions** compares target shares with your actual holdings. Save a
+   plan before trading. A snapshot records the worksheet and settings; it never
+   changes your account. Share quantities use the latest saved close, or a
+   labelled more recent fill. Check live prices, events and settled cash at your
+   broker. A stale close (over three days old) or an old disclosure period
+   prevents saving a new plan.
+5. **Portfolio → Record transaction**: enter the cash you actually allocated as
+   a deposit before logging buys. Trade separately at your broker. Enter each
+   actual fill with IST date, ticker, whole shares, price and total charges.
+   Enter sales first if using their proceeds. Recheck the remaining quantities
+   after partial fills. Record withdrawals, and enter a split/bonus using the
+   new total quantity and post-action price; no adjustment happens automatically.
+6. **History & backtest** shows transactions, closed shares, performance at saved
+   closes and prior plans. To correct an error, remove the incorrect entry and
+   re-enter it. The ledger rejects changes that leave negative cash or shares
+   at any point. Same-day entries use recording order. Download tables as CSV
+   or Excel. Keep those files private.
 
-Windows PowerShell:
+### Sizing and performance
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python portfolio.py
-```
+By default ₹1,50,000 is split across 15 slots, with a 10% company cap and
+estimated costs of 0.15% per side. Duplicate tickers combine before rounding.
+Unused rounding cash can fund one share of an expensive pick without exceeding
+the cap. If it still doesn't fit, check the reason in the worksheet and adjust
+the limit or cap if appropriate. Unfilled slots remain cash. The funding gap
+includes estimated charges and assumes projected sales fill. Changing a limit
+can also create trims or exits. Stocks outside the new selection are marked
+EXIT; profit and selling alerts alone never force a sale.
 
-## Each month
+Actual P&L uses weighted-average cost and your entered fees, not tax lots.
+Account returns treat net deposits/withdrawals as start-of-interval flows.
+The first checkpoint includes earlier trades; the equal-weight Nifty 100,
+Midcap 150 and Smallcap 250 benchmark starts at the first available index
+close. Missing holding prices skip checkpoints. Refresh regularly to build
+history; no missing daily closes are reconstructed. Check mergers, renames,
+dividends and tax separately.
 
-Activate the environment again, then run:
+The offline **Backtest** is a separate [96-month historical replay](data/README.md)
+with 1–5 picks per category, adjustable dates, costs and cap, no rounding-cash
+pooling and a simulated final sale. Use a 100% company cap to reproduce the
+original uncapped study. It is not a forecast or the return of your account.
+
+## Private data, backups and GitHub
+
+Close the app and back up `~/.mf-portfolio/portfolio.sqlite3` (Windows:
+`%USERPROFILE%\.mf-portfolio\portfolio.sqlite3`). Restore by copying the file
+back while stopped. This local database is not encrypted. Keep it outside the
+project; `MF_PORTFOLIO_HOME` overrides its directory. It holds your transactions,
+settings, snapshots and refreshed data. Do not put credentials in the notes.
+
+To create a separate GitHub project, run `py -3.12 export.py` on Windows or
+`python3 export.py` on macOS/Linux from this directory. Extract the resulting
+`mf-portfolio.zip` into a **new** folder and upload the extracted project,
+including `.streamlit/config.toml`, `.gitignore` and `data/`. This explicit
+file list excludes the database, local environment, private exports and later
+paper baskets. You can also use the supplied standalone ZIP directly.
+
+## Optional paper portfolio CLI
+
+[November report](history/2026-11/report.md) · [Individual funds](history/2026-11/portfolio.csv).
+This original fixed five-per-category fractional-share experiment uses separate
+files, not your dashboard settings or actual trades. After setup, activate
+`.venv` (`source .venv/bin/activate` or `.\.venv\Scripts\Activate.ps1`), then run:
 
 ```sh
 python portfolio.py --check  # latest saved basket vs latest published NSE close
@@ -73,7 +135,7 @@ python portfolio.py          # freeze the previous month's picks, or show them i
 - **Small:** rank by funds moving from zero to positive shares, then by all
   buyers. Re-entries qualify. No seller limit. For both rules break remaining
   ties by gross shares added × disclosure-month closing price, then ticker.
-- Five slots per category, each 1/15 of the portfolio. A repeat across categories
+- **CLI only:** five slots per category, each 1/15 of the portfolio. A repeat across categories
   occupies two slots; unused slots earn zero. Each period starts equal-weighted
   with theoretical fractional shares. Returns use closing prices adjusted for
   recorded splits/bonuses, without dividends, fees, slippage or tax. A missing
@@ -85,4 +147,5 @@ python portfolio.py          # freeze the previous month's picks, or show them i
   comparisons (rounded figures), [NSE](https://www.nseindia.com/all-reports)
   and [Tapetide](https://tapetide.com/insight/reports/bonus-shares-stock-splits/2026).
   A new selection needs archive pairs for at least 75% of schemes and final
-  coverage of at least 90% in each category. If insufficient, retry later.
+  coverage of at least 90% in each category. The dashboard defaults to 95%
+  per category and can require 100%. If insufficient, retry later.

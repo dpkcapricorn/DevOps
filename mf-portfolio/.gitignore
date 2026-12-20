@@ -1,4 +1,11 @@
 .venv/
+.streamlit/secrets.toml
+.mf-portfolio/
+*.sqlite*
+.env*
+*.xlsx
+*.csv
+!history/2026-11/portfolio.csv
 __pycache__/
 *.db
 *.db.zst

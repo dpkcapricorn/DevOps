@@ -1,4 +1,14 @@
-# Step 6 replay inputs
+# Public starting data
+
+`activity.json.gz` contains September–November 2026 aggregate changes by
+scheme with the 18 December 2026 NSE close (IST) and three index levels.
+September and October use archive pairs only (34/35 large, 33/34 mid and
+35/37 small). November includes seven supplemental comparisons from Fund
+Tracker India (35/35 large, 34/34 mid, 36/37 small). These snapshots populate
+the initial research views, not your positions or transaction history.
+Later refreshes are stored in the private local database.
+
+## Step 6 replay inputs
 
 `replay.csv.gz` is a frozen, gzip-compressed UTF-8 CSV, not a live price feed.
 It contains 96 monthly baskets from **December 2018 through November 2026**

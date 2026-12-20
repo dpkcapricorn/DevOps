@@ -1,16 +1,35 @@
-"""Build a self-contained source ZIP with just the initial public paper basket."""
+"""Build a portable source ZIP from an explicit list, never from the user's data directory."""
 
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 here = Path(__file__).resolve().parent
-tracker = here.parent / "mutual-funds"
+tracker = here if (here / "sources.py").exists() else here.parent / "mutual-funds"
 output = here / "mf-portfolio.zip"
 
-with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-    for name in ("portfolio.py", "test_portfolio.py", "README.md", ".gitignore",
-                 "history/2026-11/portfolio.csv", "history/2026-11/report.md"):
-        archive.write(here / name, "mf-portfolio/" + name)
-    for name in ("report.py", "sources.py", "requirements.txt"):
-        archive.write(tracker / name, "mf-portfolio/" + name)
-print(output)
+FILES = (
+    ".gitignore", ".streamlit/config.toml", "README.md", "start.bat", "start.sh",
+    "launch.py", "app.py", "downloads.py", "export.py", "ledger.py", "market.py",
+    "portfolio.py", "replay.py", "strategy.py",
+    "test_app.py", "test_dashboard.py", "test_portfolio.py", "test_replay.py",
+    "data/README.md", "data/activity.json.gz", "data/replay.csv.gz",
+    "history/2026-11/portfolio.csv", "history/2026-11/report.md",
+)
+
+
+def build(destination):
+    requirements = (here / "requirements.txt").read_text(encoding="utf-8")
+    if tracker != here:
+        requirements = requirements.replace("-r ../mutual-funds/requirements.txt",
+                                            (tracker / "requirements.txt").read_text().strip())
+    with ZipFile(destination, "w", compression=ZIP_DEFLATED) as archive:
+        for name in FILES:
+            archive.write(here / name, "mf-portfolio/" + name)
+        for name in ("report.py", "sources.py"):
+            archive.write(tracker / name, "mf-portfolio/" + name)
+        archive.writestr("mf-portfolio/requirements.txt", requirements)
+
+
+if __name__ == "__main__":
+    build(output)
+    print(output)
