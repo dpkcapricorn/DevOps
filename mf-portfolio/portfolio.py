@@ -19,13 +19,13 @@ import sources
 SLOTS = 5
 
 
-def select(category, stocks):
+def select(category, stocks, slots=SLOTS):
     fresh = category == "Small"
     if fresh:
         eligible = [s for s in stocks if s.new]
     else:
         eligible = [s for s in stocks if s.buyers >= 3 and len(s.sold) <= 1]
-    return sorted(eligible, key=lambda stock: stock.rank(fresh))[:SLOTS]
+    return sorted(eligible, key=lambda stock: stock.rank(fresh))[:slots]
 
 
 def snapshot(groups, session, prices):
