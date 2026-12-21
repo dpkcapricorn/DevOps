@@ -21,6 +21,39 @@ submission. The starting selection is **November 2026**, priced at the
    printed there (normally `http://127.0.0.1:8501`). Stop with Ctrl+C.
    Start the same way next time. If you move the folder, recreate `.venv/`.
 
+## Update an existing Windows installation
+
+1. In the old app, check **Settings → Local data** for the exact database
+   path. Stop the terminal with Ctrl+C. Copy `portfolio.sqlite3` to a safe
+   backup folder. The default location is `%USERPROFILE%\.mf-portfolio\`.
+2. Extract the new ZIP into a **different** folder. Leave the old installation
+   and database in place. Double-click the new `start.bat` under the same
+   Windows account. If you set `MF_PORTFOLIO_HOME`, use the same absolute path.
+3. Confirm your holdings, cash and saved plans before making new entries.
+   There is no import or database migration. If it opens empty, stop and
+   compare the two **Local data** paths; do not re-enter any trades.
+
+## Intraday portfolio prices
+
+Click **Refresh prices** in the sidebar. The app checks the official NSE close.
+On weekdays from 9:15 AM IST, until today's closing file is available, it
+also requests public NSE quotes for held tickers from Yahoo Finance. No broker
+API is required. Only the ticker is included in each quote request, never
+quantities, cash, notes or purchase prices.
+
+On **Portfolio**, turn on **Auto-refresh every 5 minutes** to check public
+quotes while the page stays open (weekdays 9:15 AM–3:45 PM IST). This
+optional switch is off by default. Quotes can be delayed or missing, especially
+on holidays. The **Mark** column shows the source and IST time or date. If a
+request fails, the app retains an available same-day quote or a usable official
+close. **Fill** means it has neither since the trade date; it uses your last
+recorded price instead. Check with your broker before placing orders.
+
+Intraday quotes change the displayed holdings value and unrealised P&L, not
+your cash, trade history, saved plans or monthly targets. Once the market
+closes, click **Refresh prices** again after the NSE file is published to
+save the official closing checkpoint for performance history.
+
 ## Monthly checklist
 
 Review on the first NSE trading day **on or after the 12th, around 7 PM IST**.
@@ -39,7 +72,9 @@ archive, supplemental comparisons or closing prices are ready.
    charges, coverage and review alerts. Set **Maximum investment ₹ → Update
    limit** in the sidebar whenever your budget changes. It means the desired
    total allocation, including shares already held. It does not add cash.
-4. **Monthly actions** compares target shares with your actual holdings. Save a
+4. **Monthly actions** rechecks every open holding, including last month's
+   positions, after you save new disclosures. HOLD keeps your share count,
+   ADD or TRIM adjusts it, and EXIT means the new target is zero. Save a
    plan before trading. A snapshot records the worksheet and settings; it never
    changes your account. Share quantities use the latest saved close, or a
    labelled more recent fill. Check live prices, events and settled cash at your
@@ -67,6 +102,12 @@ the limit or cap if appropriate. Unfilled slots remain cash. The funding gap
 includes estimated charges and assumes projected sales fill. Changing a limit
 can also create trims or exits. Stocks outside the new selection are marked
 EXIT; profit and selling alerts alone never force a sale.
+
+For example, with a ₹15,000 planning limit and a 10% cap, the most the
+worksheet can allocate to one company is ₹1,500. If even one share costs
+more, an unowned selection shows CASH. That is a budget constraint, not a
+negative assessment of the stock. A held stock with a zero target shows
+EXIT instead; check the reason, which may be sizing rather than a rank change.
 
 Actual P&L uses weighted-average cost and your entered fees, not tax lots.
 Account returns treat net deposits/withdrawals as start-of-interval flows.

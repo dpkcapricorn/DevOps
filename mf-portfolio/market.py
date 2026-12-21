@@ -4,14 +4,54 @@ import csv
 import gzip
 import io
 import json
+import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime
+from urllib.parse import quote
+
+import requests
 
 import portfolio
 from ledger import paise
 from portfolio import report, sources
 
 INDEX = ("Nifty 100", "Nifty Midcap 150", "Nifty Smallcap 250")
+
+
+def now_ist():
+    return datetime.now(report.IST)
+
+
+def _public_quote(ticker):
+    """Request just an NSE symbol, never quantities, costs or account details."""
+    symbol = ticker + ".NS"
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
+    try:
+        response = requests.get(url, params={"range": "1d", "interval": "1m"},
+                                headers={"User-Agent": "Mozilla/5.0 FundLedger/1.0"},
+                                timeout=(3, 6))
+        response.raise_for_status()
+        meta = response.json()["chart"]["result"][0]["meta"]
+        if meta["symbol"] != symbol or meta["currency"] != "INR":
+            return None
+        price = meta["regularMarketPrice"]
+        if type(price) not in (int, float) or not math.isfinite(price) or price < 0.01:
+            return None
+        stamp = datetime.fromtimestamp(meta["regularMarketTime"], report.IST)
+        now = now_ist()
+        if stamp.date() != now.date() or stamp > now:
+            return None
+        return {"price": paise(price), "asof": stamp.isoformat(timespec="seconds")}
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        # A missing listing, invalid response or timeout must not discard other quotes.
+        return None
+
+
+def intraday(tickers):
+    symbols = sorted(set(tickers))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return {s: q for s, q in zip(symbols, pool.map(_public_quote, symbols)) if q}
 
 
 def indices(session):

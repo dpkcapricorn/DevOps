@@ -1,7 +1,8 @@
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import ledger
 import market
@@ -53,6 +54,56 @@ class LedgerTests(unittest.TestCase):
         self.assertAlmostEqual(series[1]["Growth %"], 10)
         self.assertAlmostEqual(series[1]["Nifty blend %"], 10)
         self.assertEqual(series[1]["P&L ₹"], 150)
+
+    def test_new_fill_invalidates_cached_price_only_after_commit(self):
+        ledger.save(self.db, "intraday", "ABC", {"price": 12345})
+        self.db.commit()
+        with self.assertRaises(ValueError):
+            self.fill("Buy", 100, 12000, day="2026-12-19")
+        self.assertIn("ABC", ledger.records(self.db, "intraday"))
+        self.fill("Buy", 1, 12000, day="2026-12-19")
+        self.assertEqual(ledger.records(self.db, "intraday"), {})
+
+
+class PublicQuoteTests(unittest.TestCase):
+    @patch("market.now_ist")
+    @patch("market.requests.get")
+    def test_intraday_quotes_validate_ticker_currency_time_and_price(self, get, clock):
+        now = datetime(2026, 12, 21, 12, 6, tzinfo=market.report.IST)
+        clock.return_value = now
+        meta = {"symbol": "M&M.NS", "currency": "INR", "regularMarketPrice": 123.45,
+                "regularMarketTime": int(now.timestamp())}
+        response = get.return_value
+        response.json.return_value = {"chart": {"result": [{"meta": meta}]}}
+        self.assertEqual(market.intraday(["M&M", "M&M"]),
+                         {"M&M": {"price": 12345, "asof": now.isoformat()}})
+        self.assertIn("M%26M.NS", get.call_args.args[0])
+        self.assertEqual(get.call_count, 1)
+        for invalid in ({"symbol": "XYZ.NS"}, {"currency": "USD"}, {"regularMarketPrice": 0},
+                        {"regularMarketPrice": float("nan")}, {"regularMarketTime": 0},
+                        {"regularMarketTime": int(now.timestamp()) + 600}):
+            with self.subTest(invalid=invalid):
+                response.json.return_value = {"chart": {"result": [{"meta": meta | invalid}]}}
+                self.assertEqual(market.intraday(["M&M"]), {})
+        response.json.return_value = {"chart": {"result": None}}
+        self.assertEqual(market.intraday(["M&M"]), {})
+        get.side_effect = TimeoutError()
+        self.assertEqual(market.intraday(["M&M"]), {})
+
+    def test_public_marks_are_distinct_from_historical_closes_and_fills(self):
+        today = date(2026, 12, 21)
+        book = ledger.Account(holdings={
+            "ABC": ledger.Position(2, 20000, "2026-12-21", "2026-12-21", 10000),
+            "DEF": ledger.Position(1, 12000, "2026-12-17", "2026-12-17", 12000)})
+        quotes = {"ABC": {"price": 10405, "asof": "2026-12-21T11:17:00+05:30"}}
+        rows = strategy.holdings(book, "2026-12-18", {"DEF": 11500}, today, quotes)
+        self.assertEqual([r["P&L ₹"] for r in rows], [8.10, -5])
+        self.assertIn("11:17:00 IST", rows[0]["Mark"])
+        self.assertIn("NSE close", rows[1]["Mark"])
+        closed = strategy.holdings(book, "2026-12-21", {"ABC": 10100}, today, quotes)
+        self.assertEqual(closed[0]["Price ₹"], 101)
+        old = strategy.holdings(book, "2026-12-18", {}, today + timedelta(days=1), quotes)
+        self.assertEqual(old[0]["Mark"], "Fill · 2026-12-21")
 
 
 class WorksheetTests(unittest.TestCase):
@@ -107,3 +158,23 @@ class WorksheetTests(unittest.TestCase):
         self.assertEqual((row["Ticker"], row["New"], row["2026-11"]), ("URBANCO", 6, 6))
         self.assertIn("2026-09", row)
         self.assertIn("Small Cap", row["Started"])
+
+    def test_next_month_rechecks_open_positions_and_explains_skipped_shares(self):
+        initial = self.plan(capital=15000)
+        skipped = next(r for r in initial["rows"] if r["Ticker"] == "DIXON")
+        self.assertEqual(skipped["Action"], "CASH")
+        self.assertIn("1,500.00", skipped["Reason"])
+        november = self.months["2026-11"]
+        groups = dict(november["groups"])
+        groups["Large"] = [s for s in groups["Large"] if s["symbol"] != "DLF"]
+        months = self.months | {"2026-12": november | {"groups": groups, "month": "2026-12"}}
+        book = ledger.Account(holdings={
+            r["Ticker"]: ledger.Position(r["Target"], 100000, self.day, self.day, 10000)
+            for r in initial["rows"] if r["Target"]})
+        updated = strategy.plan(months, "2027-01-12", self.prices, book,
+                                ledger.DEFAULTS | {"capital": 15000})
+        rows = {r["Ticker"]: r for r in updated["rows"]}
+        self.assertTrue(book.holdings.keys() <= rows.keys())
+        self.assertEqual(rows["DLF"]["Action"], "EXIT")
+        self.assertEqual(rows["DLF"]["Prior rank"], "Large 2")
+        self.assertEqual(rows["BPCL"]["Action"], "HOLD")
