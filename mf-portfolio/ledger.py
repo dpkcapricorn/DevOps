@@ -137,10 +137,13 @@ def post(db, day, kind, ticker, qty, price, fees, note, token, today):
     if date.fromisoformat(day) > today:
         raise ValueError("A completed transaction cannot be in the future.")
     with db:
-        db.execute("""INSERT INTO journal(day,kind,ticker,qty,price,fees,note,token)
-                      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(token) DO NOTHING""",
-                   (day, kind, ticker.strip().upper(), qty, price, fees, note, token))
+        symbol = ticker.strip().upper()
+        entry = db.execute("""INSERT INTO journal(day,kind,ticker,qty,price,fees,note,token)
+                              VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(token) DO NOTHING""",
+                           (day, kind, symbol, qty, price, fees, note, token))
         account(entries(db))
+        if entry.rowcount and symbol and day == today.isoformat():
+            db.execute("DELETE FROM records WHERE kind='intraday' AND key=?", (symbol,))
 
 
 def remove(db, entry_id):
