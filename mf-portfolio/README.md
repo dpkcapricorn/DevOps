@@ -122,6 +122,30 @@ with 1–5 picks per category, adjustable dates, costs and cap, no rounding-cash
 pooling and a simulated final sale. Use a 100% company cap to reproduce the
 original uncapped study. It is not a forecast or the return of your account.
 
+### Should I buy immediately or wait?
+
+Go to **History & backtest → Entry & holding**. This offline study keeps
+each month's original picks for one through six months, rather than replacing
+them at the next review. It never changes your ledger or recommended trades.
+
+1. Choose an entry date. The 11th and 12th are hypothetical: the archive does
+   not tell us when every fund published. For an evening review, the default
+   uses the next trading session's close.
+2. Choose **All · equal slots** to study the picks regardless of share price,
+   **All · whole shares** for your investment limit and cap, or one fund
+   category. Set fees and the range of starting months. Later exits can
+   extend beyond that range, up to December 2026.
+3. Compare profitable baskets with the separate Nifty 50 and mandate benchmark
+   win rates. Pick a horizon to compare an immediate purchase, a five-session
+   wait, a 2% dip, the 20-day average and a five-day breakout. All rules use
+   the same exit dates. Expand the results for CSV or Excel downloads.
+
+Example: at ₹15,000, a 10% company cap, pooling on and 0.15% each side,
+the next-session one-month test made money in 69/96 starts but beat Nifty 50
+in only 50/96. Average return was 1.30% versus 2.14% for fractional slots.
+Neither these overlapping observations nor the highest historical mean
+guarantees future performance. See [method and data](data/README.md#fixed-baskets-and-entry-timing).
+
 ## Private data, backups and GitHub
 
 Close the app and back up `~/.mf-portfolio/portfolio.sqlite3` (Windows:

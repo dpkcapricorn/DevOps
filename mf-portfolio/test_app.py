@@ -66,6 +66,22 @@ class AppTests(unittest.TestCase):
         self.assertEqual(len(self.app.dataframe[0].value), 96)
         self.assertFalse(self.app.exception)
 
+    def test_entry_view_switches_budget_dates_and_horizons_without_trades(self):
+        self.number("Maximum investment ₹", 15000)
+        self.press("Update limit")
+        self.page("History & backtest")
+        self.app.segmented_control[0].set_value("Entry & holding").run()
+        self.assertEqual(self.app.dataframe[0].value["Baskets"].tolist(), [96, 95, 94, 93, 92, 91])
+        next(s for s in self.app.selectbox if s.label == "Basket").set_value("All · whole shares")
+        next(s for s in self.app.selectbox if s.label == "First possible entry").set_value("12th close")
+        self.app.radio[0].set_value(6).run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.dataframe[1].value["Mean %"].iloc[0], 7.29)
+        self.assertEqual(len(self.app.dataframe[3].value), 2805)
+        with ledger.connect() as db:
+            self.assertEqual(ledger.entries(db), [])
+            self.assertEqual(ledger.records(db, "plan"), {})
+
     @patch("market.now_ist")
     @patch("market.prices", side_effect=OSError("Close delayed"))
     @patch("market.intraday")

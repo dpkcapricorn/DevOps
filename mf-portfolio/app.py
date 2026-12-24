@@ -404,7 +404,8 @@ def journal():
 
 def history():
     st.title("History & backtest")
-    view = st.segmented_control("View", ["Transactions", "Performance", "Saved plans", "Backtest"],
+    view = st.segmented_control("View", ["Transactions", "Performance", "Saved plans", "Backtest",
+                                         "Entry & holding"],
                                 default="Transactions", label_visibility="collapsed")
     if view == "Transactions":
         journal()
@@ -438,6 +439,73 @@ def history():
         table(frame.round(2).to_dict("records"), "performance")
     elif view == "Backtest":
         backtest()
+    elif view == "Entry & holding":
+        entry_study()
+
+
+def entry_study():
+    import replay
+    import timing
+
+    st.subheader("Buy now or wait? · Fixed baskets")
+    st.caption("Each month starts a separate basket of up to five stocks per fund category. "
+               "No monthly replacements. Results are historical frequencies, not forecasts.")
+    st.info("The archive lacks exact publication times. The 11th and 12th assume the picks were "
+            "known before that close. For an evening review, use the next close after the 12th review.")
+    a, b, c = st.columns(3)
+    anchor = a.selectbox("First possible entry", timing.ANCHORS, index=2)
+    scope = b.selectbox("Basket", ["All · equal slots", "All · whole shares", *replay.CATEGORIES])
+    fee = c.number_input("Trading cost per side %", 0.0, 5.0, float(settings["fee"]), step=0.05)
+    choices = replay.months()
+    start, end = st.select_slider("Entry months", choices, value=(choices[0], choices[-1]))
+    whole = scope == "All · whole shares"
+    category = scope if scope in replay.CATEGORIES else "All"
+    if whole:
+        st.caption(f"Fresh {money(ledger.paise(settings['capital']))} per basket · "
+                   f"{settings['cap']:g}% company cap · "
+                   f"same-session pooling {'on' if settings['flexible'] else 'off'}. "
+                   "Uninvested money earns zero. No trades are recorded.")
+    else:
+        st.caption("Equal slots use fractional shares to isolate the picks. Vacancies stay in cash. "
+                   "Choose All · whole shares to use your budget and company cap.")
+    rows = timing.study(timing.ANCHORS.index(anchor), category, fee, settings if whole else None,
+                        start, end)
+    summary = timing.summarize(rows)
+    immediate = [r for r in summary if r["Entry rule"] == "Immediate"]
+    st.markdown("#### Buy immediately · 1 to 6 months")
+    ref = ("equal parts Nifty 100, Midcap 150 and Smallcap 250" if category == "All" else
+           market.INDEX[replay.CATEGORIES.index(category)])
+    st.caption(f"Benchmark: {ref}. Positive means strictly above zero after both fees. "
+               "Later entries have fewer completed exits. Overlapping baskets are not independent.")
+    frame = pd.DataFrame(immediate).drop(columns=["Entry rule", "vs immediate (pp)", "Beat immediate %"])
+    table(frame.round(2).to_dict("records"), "fixed-baskets")
+    st.markdown("#### Compare entry rules")
+    horizon = st.radio("Months from the reference date", [r["Months"] for r in immediate],
+                       horizontal=True)
+    comparison = [r for r in summary if r["Months"] == horizon]
+    best = max(comparison, key=lambda row: row["Mean %"])
+    st.write(f"Highest historical mean: **{best['Entry rule']}** ({best['Mean %']:+.2f}%). "
+             f"{best['Profitable']} of {best['Baskets']} baskets gained; "
+             f"lowest return: {best['Worst %']:+.2f}%.")
+    st.caption("Same picks, reference dates and exits. Waiting leaves less time invested. "
+               "The difference is in percentage points (pp); Beat immediate counts strictly better baskets.")
+    columns = ["Entry rule", "Positive %", "Mean %", "vs immediate (pp)", "Beat immediate %",
+               "Median %", "Worst %", "Beat benchmark %", "Beat Nifty 50 %", "Avg stocks"]
+    table(pd.DataFrame(comparison)[columns].round(2).to_dict("records"), "entry-comparison")
+    with st.expander("How entries and exits work"):
+        st.markdown("""
+- **Immediate** buys at the reference close. **Wait 5 sessions** buys five trading sessions later.
+- **2% pullback** waits for a close at least 2% below the reference. **Above 20-day average**
+  needs a close above its 20-session mean. **5-day breakout** needs a close above the previous five closes.
+- Each stock is checked separately, from the reference through session 8. Buy at the **next**
+  close after a signal, or at session 10 if none occurs. No future close is used to trigger a trade.
+- Exit on the corresponding monthly reference date, moving holidays forward. Entry-month filters
+  do not truncate later exits. History ends in December 2026. No dividends, taxes or separate
+  slippage; corporate actions are approximate. See `data/README.md` for sources and limitations.
+""")
+    with st.expander("All horizons and individual baskets · CSV / Excel"):
+        table(pd.DataFrame(summary).round(3).to_dict("records"), "timing-summary", height=300)
+        table(pd.DataFrame(rows).round(4).to_dict("records"), "timing-baskets", height=320)
 
 
 def backtest():
