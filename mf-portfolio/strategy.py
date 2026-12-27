@@ -15,6 +15,8 @@ def mark(x, position, day, prices, today, quote):
             return quote["price"], f"Yahoo · {stamp:%Y-%m-%d %H:%M:%S} IST"
     if day >= position.last and prices.get(x, 0) > 0:
         return prices[x], f"NSE close · {day}"
+    if position.from_balance:
+        return position.price, f"Cost estimate · {position.last}"
     return position.price, f"Fill · {position.last}"
 
 
@@ -23,7 +25,7 @@ def holdings(book, day, prices, today, intraday=None):
     rows = []
     for x, p in book.holdings.items():
         price, source = mark(x, p, day, prices, today, quotes.get(x))
-        value = p.qty * price
+        value = p.cost if source.startswith("Cost estimate") else p.qty * price
         rows.append({"Ticker": x, "Shares": p.qty, "Average ₹": round(p.cost / p.qty / 100, 2),
                      "Price ₹": price / 100, "Value ₹": value / 100, "P&L ₹": (value - p.cost) / 100,
                      "P&L %": round(100 * (value / p.cost - 1), 2),
@@ -75,6 +77,9 @@ def plan(months, day, prices, book, settings):
     if missing:
         raise ValueError("No current quote. Check renames, suspensions or corporate actions: "
                          + ", ".join(missing))
+    if any(p.from_balance and p.last > day for p in book.holdings.values()):
+        raise ValueError("Refresh prices for a closing date on or after the imported balances "
+                         "before planning trades. Invested cost is not a market quote.")
     newer = {x: p.price for x, p in book.holdings.items() if p.last > day}
     prices = prices | newer
     if not picks:
