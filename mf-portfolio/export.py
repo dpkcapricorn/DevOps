@@ -9,9 +9,10 @@ output = here / "mf-portfolio.zip"
 
 FILES = (
     ".gitignore", ".streamlit/config.toml", "README.md", "start.bat", "start.sh",
-    "launch.py", "app.py", "downloads.py", "export.py", "ledger.py", "market.py",
+    "launch.py", "app.py", "balances.py", "downloads.py", "export.py", "ledger.py", "market.py", "research.py",
     "portfolio.py", "replay.py", "strategy.py", "timing.py",
-    "test_app.py", "test_dashboard.py", "test_portfolio.py", "test_replay.py", "test_timing.py",
+    "test_app.py", "test_balances.py", "test_dashboard.py", "test_portfolio.py",
+    "test_replay.py", "test_research.py", "test_timing.py",
     "data/README.md", "data/activity.json.gz", "data/replay.csv.gz", "data/timing.json.gz",
     "history/2026-11/portfolio.csv", "history/2026-11/report.md",
 )

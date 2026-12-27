@@ -121,6 +121,26 @@ class AppTests(unittest.TestCase):
             self.assertEqual(ledger.records(db, "month"), {})
             self.assertEqual(ledger.records(db, "quote"), {})
 
+    @patch("research.refresh")
+    def test_balance_import_and_shared_stock_research(self, refresh):
+        self.press("Import balances")
+        self.app.text_area[0].set_value("2025-02-03 1 1600.00\nDLF 2 1600.00").run()
+        self.number("Actual opening funds ₹ (recorded as a deposit)", 2000.0)
+        self.press("Apply reviewed balances")
+        self.assertEqual(self.app.metric[1].value, "₹400.00")
+        refresh.return_value = {"DLF": {
+            "fundamentals": {"company": "Example", "url": "https://www.screener.in/company/DLF/",
+                             "checked": "2025-02-03 12:00", "quarter": None, "balance": None,
+                             "metrics": {"P/E": 22.1}},
+            "news": {"tone": "No headlines", "items": [], "checked": "2025-02-03 12:00"}}}
+        self.press("Refresh research")
+        self.assertEqual(self.app.dataframe[0].value["P/E"].iloc[0], 22.1)
+        self.app = self.open_app()
+        self.page("Monthly actions")
+        row = self.app.dataframe[0].value.set_index("Ticker").loc["DLF"]
+        self.assertEqual((row["Held"], row["P/E"], row["Headline tone"]), (2, 22.1, "No headlines"))
+        refresh.assert_called_once_with(["DLF"], {})
+
     def test_spreadsheet_exports_keep_notes_literal(self):
         csv, xlsx = spreadsheets([{"Note": "=1+1", "Change": -5}])
         self.assertIn("'=1+1,-5", csv.decode("utf-8-sig"))

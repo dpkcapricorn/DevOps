@@ -30,8 +30,64 @@ submission. The starting selection is **November 2026**, priced at the
    and database in place. Double-click the new `start.bat` under the same
    Windows account. If you set `MF_PORTFOLIO_HOME`, use the same absolute path.
 3. Confirm your holdings, cash and saved plans before making new entries.
-   There is no import or database migration. If it opens empty, stop and
+   No migration or re-entry is required. If it opens empty, stop and
    compare the two **Local data** paths; do not re-enter any trades.
+
+### Reconcile a broker snapshot (optional)
+
+Go to **Portfolio → Import balances**. Paste a header (statement date in IST,
+stock count, total invested in rupees) followed by one line per NSE ticker
+(ticker, whole shares, **total invested**, not market value or unit price).
+Use plain numbers without commas. For example, with fictional tickers:
+
+```text
+2026-01-15 2 510.75
+ABC 2 310.75
+XYZ 1 200.00
+```
+
+Press Ctrl+Enter to preview. Check the cost basis, charges and remaining cash
+before clicking **Apply reviewed balances**. Matching positions are skipped,
+unlisted tickers are untouched and new shares or cost corrections change cash
+by the difference. Only an empty journal can add opening funds here. If the
+journal has later transactions, fewer shares are reported or cash is short,
+reconcile with your broker first. No sales or proceeds are inferred.
+
+These are dated **Broker balance** entries, not executions. The journal shows
+total basis for each such entry. Existing first-purchase dates are retained;
+for new positions, holding days start at the snapshot. Earlier trades and
+charges are not reconstructed. Click **Refresh prices**; until a usable quote
+is available, imported balances show cost estimates. Do not enter the same
+buys again. To replace a balance with actual fills, remove that balance first.
+Older app versions cannot read these entries; restore the pre-import backup
+before rolling back.
+
+## Stock research
+
+On **Monthly actions**, click **Refresh research** for all recommendations
+and open positions. On **Portfolio**, the same button checks holdings only.
+Both pages share a local cache. Only public tickers or company names are sent
+to the data providers. This refresh is separate from **Refresh prices**.
+P/E, ROE, RSI and headline tone appear next to each ticker. Use **Show all
+research columns**, **Inspect stock** and the source links for detail.
+CSV, Excel and newly saved plans include the available metrics.
+
+- **Screener.in**: consolidated or standalone financials, valuation, dividend
+  yield, return ratios, EPS, margins and debt/equity (borrowings divided by
+  equity capital plus reserves). Quarterly growth uses a positive year-ago
+  comparison. Check the statement period and basis, especially for banks.
+- **Yahoo Finance**: up to one year of daily NSE closes, excluding today's
+  session before 3:30 PM IST. Includes 20/50/200-session averages, Wilder RSI
+  (14), MACD (12/26/9), 21/63-session returns, closing range and relative
+  volume. Short histories leave some indicators blank.
+- **Google News India**: up to six matching English headlines from the last
+  30 days. Each headline scores +1 or −1 for positive or negative keywords,
+  zero for both or neither. The sign of their sum gives the displayed tone.
+  This is not article analysis; matches can be wrong or miss context.
+
+Check the displayed dates. A failed source retains its last successful data
+with a warning. Missing values are not zeros. Research does not affect
+the selection, sizing, P&L or backtests.
 
 ## Intraday portfolio prices
 

@@ -6,8 +6,10 @@ from uuid import uuid4
 import pandas as pd
 import streamlit as st
 
+import balances
 import ledger
 import market
+import research
 import strategy
 from downloads import spreadsheets
 
@@ -37,11 +39,12 @@ def metrics(items):
         col.metric(label, value)
 
 
-def table(rows, name, *, height="auto"):
+def table(rows, name, *, height="auto", visible=None):
     if not rows:
         st.caption("No matching records.")
         return
-    st.dataframe(rows, hide_index=True, height=height, width="stretch")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, height=height, width="stretch",
+                 column_order=visible)
     with st.expander("Export table", icon=":material/download:"):
         csv, xlsx = spreadsheets(rows)
         with st.container(horizontal=True):
@@ -76,6 +79,7 @@ with ledger.connect() as db:
     months = seed["months"] | ledger.records(db, "month")
     marks = seed["quotes"] | ledger.records(db, "quote")
     plans = ledger.records(db, "plan")
+    insights = ledger.records(db, "research")
 
 book = ledger.account(events)
 latest = max(months)
@@ -129,6 +133,120 @@ def record_button():
     if st.button("Record transaction", icon=":material/add:", type="primary"):
         st.session_state.fill_token = uuid4().hex
         transaction()
+
+
+@st.dialog("Import broker balances", width="large")
+def import_balances():
+    st.caption("Paste your private snapshot here. It stays on this PC. Use the statement date, "
+               "number of stocks and total invested on the first line, then ticker, shares and "
+               "total invested per stock. Use spaces, without commas or ₹ signs.")
+    text = st.text_area("Broker snapshot", height=160, placeholder="2026-01-15 1 500.00\nABC 2 500.00")
+    if not text.strip():
+        return
+    try:
+        asof, targets = balances.parse(text, today)
+        rows, after = balances.preview(events, asof, targets)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    cost = sum(v for _, v in targets.values())
+    st.write(f"**{asof}** · {len(rows)} stocks · {money(cost)} invested")
+    st.dataframe(rows, hide_index=True, width="stretch")
+    changed = sum(r["Action"] != "Skip" for r in rows)
+    if not changed:
+        st.success("All pasted holdings match. Nothing to import.")
+        return
+    opening = 0
+    if not events:
+        opening = ledger.paise(st.number_input("Actual opening funds ₹ (recorded as a deposit)",
+                                               min_value=0.0, value=cost / 100, step=1.0))
+    st.caption(f"{changed} differences · {len(rows) - changed} unchanged · "
+               f"Cash after import: {money(after + opening)}")
+    if after + opening < 0:
+        st.error("Record the missing cash deposit first. Changing your limit does not add cash.")
+        return
+    st.warning("Only differences are recorded, as balances on the snapshot date, not individual "
+               "trade dates. Cost corrections also adjust cash. Check that your broker cost includes "
+               "the charges you want counted. Other tickers and prior journal entries stay in place.")
+    if st.button("Apply reviewed balances", type="primary"):
+        try:
+            with ledger.connect() as db:
+                balances.apply(db, events, asof, targets, opening)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            done(f"Imported {changed} differences. Use Refresh prices for the latest NSE close.")
+
+
+def research_controls(symbols, key):
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button("Refresh research", icon=":material/query_stats:", key=f"research-{key}"):
+            with st.spinner(f"Checking financials, daily prices and news for {len(symbols)} stocks…"):
+                updated = research.refresh(symbols, insights)
+                with ledger.connect() as db:
+                    for symbol, data in updated.items():
+                        ledger.save(db, "research", symbol, data)
+            done(f"Research checked for {len(updated)} stocks. Review dates and missing sources below.")
+        st.caption("Screener.in · Yahoo Finance · Google News India. Sends public symbols or "
+                   "company names only. Research never changes your trades or rankings.")
+    missing = [x for x in symbols if x not in insights]
+    if missing:
+        st.caption(f"{len(missing)} stocks not loaded yet. Refresh research to populate both pages.")
+    warnings = [x for x in symbols if any(v.get("failed") for v in insights.get(x, {}).values())]
+    if warnings:
+        st.warning("Some sources failed for " + ", ".join(warnings) +
+                   ". Last saved values are retained when available. Check individual dates below.")
+
+
+def research_table(rows, key, height="auto"):
+    enriched = research.enrich(rows, insights)
+    columns = list(rows[0])
+    offset = columns.index("Ticker") + 1
+    extra = ["P/E", "ROE %", "RSI 14", "Headline tone"]
+    if any(r["Ticker"] in insights for r in rows) and st.checkbox(
+            "Show all research columns", key=f"show-research-{key}"):
+        extra = list(dict.fromkeys(k for row in enriched for k in row
+                                   if k not in columns and k != "Research"))
+    columns[offset:offset] = extra
+    table(enriched, key, height=height, visible=columns + ["Research"])
+    st.caption("Exports include all indicators. Research shows the technical close date or failed "
+               "sources. Blank metrics mean unavailable, not zero.")
+    st.subheader("Stock research")
+    symbol = st.selectbox("Inspect stock", [r["Ticker"] for r in rows], key=f"inspect-{key}")
+    data = insights.get(symbol, {})
+    f, t, n = (data.get(k, {}) for k in ("fundamentals", "technicals", "news"))
+    company = f.get("company") or t.get("company") or symbol
+    st.text(company)
+    left, right = st.columns(2)
+    for col, section, title in ((left, f, "Fundamentals"), (right, t, "Technicals")):
+        with col:
+            st.markdown(f"**{title}**")
+            if section.get("failed"):
+                st.warning("Refresh failed. Any displayed data is cached.")
+            if section.get("metrics"):
+                if section is f:
+                    source = "Consolidated" if "/consolidated/" in f["url"] else "Standalone"
+                    st.caption(f"{source} · Quarter: {f['quarter'] or '—'} · Balance: {f['balance'] or '—'}")
+                else:
+                    st.caption(f"Close {t['day']} · {t['sessions']} sessions available (up to one year)")
+                values = [{"Indicator": k, "Value": f"{v:,.2f}" if v is not None else "—"}
+                          for k, v in section["metrics"].items()]
+                st.dataframe(values, hide_index=True, width="stretch", height=320)
+                st.caption(f"Checked {section['checked']} IST")
+                st.link_button("Financial statements" if section is f else "Price history", section["url"])
+            else:
+                st.caption("No saved data. Try Refresh research.")
+    st.markdown("**News & headline tone**")
+    if n.get("failed"):
+        st.warning("News refresh failed. Any displayed headlines are cached.")
+    if n.get("checked"):
+        st.caption(f"{n['tone']} · Checked {n['checked']} IST · Up to six recent headlines in 30 days. "
+                   "Simple keyword counts, not article analysis or a buy/sell signal.")
+    for index, item in enumerate(n.get("items", [])):
+        label = {1: "Positive", 0: "Mixed / neutral", -1: "Negative"}[item["score"]]
+        st.caption(f"{item['published']} IST · {item['source']} · {label}")
+        st.link_button(item["title"], item["url"], key=f"news-{key}-{symbol}-{index}")
+    st.link_button("Search Google News", n.get("url") or research.news_url(company))
 
 
 def coverage(data):
@@ -273,16 +391,23 @@ def portfolio_values(auto):
                        "Reconcile with the broker if held on the ex-date. No automatic adjustment.")
         if any(r["Mark"].startswith("Fill") for r in positions):
             st.warning("Fill means no usable public price yet. Use Refresh prices or check the NSE ticker.")
-        table(positions, "holdings")
+        if any(r["Mark"].startswith("Cost estimate") for r in positions):
+            st.warning("Imported balances without a recent quote are valued at cost. "
+                       "Use Refresh prices before relying on P&L.")
+        research_table(positions, "holdings")
 
 
 def overview():
     st.title("Portfolio")
     with st.container(horizontal=True, vertical_alignment="center"):
         record_button()
+        if st.button("Import balances", icon=":material/file_upload:"):
+            import_balances()
         auto = bool(book.holdings) and st.toggle(
             "Auto-refresh every 5 minutes", help="Public portfolio quotes only, weekdays "
             "9:15 AM–3:45 PM IST while this page is open. Quotes can be delayed.")
+    if book.holdings:
+        research_controls(list(book.holdings), "holdings")
     st.fragment(run_every="5m" if auto else None)(portfolio_values)(auto)
     if not book.holdings:
         st.info("Start with a deposit, then record purchases after they fill at your broker. "
@@ -339,13 +464,15 @@ def actions():
             "or available allocation. It is not a sell signal.")
     st.caption("HOLD keeps your shares. BUY or ADD increases them. TRIM reduces them. EXIT means "
                "the stock dropped out or its target is now zero. Check the reason before trading.")
-    table(rows, "actions", height=500)
+    research_controls([r["Ticker"] for r in rows], "actions")
     with st.container(horizontal=True):
         if st.button("Save plan snapshot", disabled=not current, icon=":material/bookmark:"):
             stamp = datetime.now(market.report.IST).isoformat(timespec="microseconds")
-            write("plan", stamp, result | {"coverage": month["coverage"]})
+            write("plan", stamp, result | {"coverage": month["coverage"],
+                                         "rows": research.enrich(rows, insights)})
             done("Saved an immutable plan in History. No fills recorded.")
         record_button()
+    research_table(rows, "actions", height=500)
     st.caption("Confirm quantities and fills with your broker. Verify split, bonus and merger entries before trading.")
 
 
@@ -380,7 +507,7 @@ def journal():
         st.info("Your local account has no recorded transactions.")
         return
     rows = [{"ID": e["id"], "Date": e["day"], "Type": e["kind"], "Ticker": e["ticker"],
-             "Shares": e["qty"], "Price or cash ₹": e["price"]/100,
+             "Shares": e["qty"], "Price, cash or total basis ₹": e["price"]/100,
              "Fees ₹": e["fees"]/100, "Note": e["note"]} for e in reversed(events)]
     table(rows, "journal")
     with st.expander("Correct an entry"):
