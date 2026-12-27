@@ -61,6 +61,7 @@ class Position:
     since: str
     last: str
     price: int
+    from_balance: bool = False
 
 
 @dataclass
@@ -112,12 +113,21 @@ class Account:
                 position.qty -= qty
                 position.cost -= basis
                 position.last, position.price = day, price
+                position.from_balance = False
                 if not position.qty:
                     del self.holdings[symbol]
             elif kind == "Split/bonus":
                 if not position or fee:
                     raise ValueError("Adjust an existing position without fees.")
                 position.qty, position.last, position.price = qty, day, price
+                position.from_balance = False
+            elif kind == "Broker balance":
+                # The broker reports total invested cost, not execution price or proceeds.
+                if fee or (position and position.qty > qty):
+                    raise ValueError("Record sales separately before importing balances.")
+                self.cash -= price - (position.cost if position else 0)
+                self.holdings[symbol] = Position(qty, price, position.since if position else day,
+                                                 day, (price + qty // 2) // qty, from_balance=True)
             else:
                 raise ValueError("Unknown transaction type")
             self.fees += fee
@@ -137,14 +147,25 @@ def post(db, day, kind, ticker, qty, price, fees, note, token, today):
     if date.fromisoformat(day) > today:
         raise ValueError("A completed transaction cannot be in the future.")
     with db:
-        db.execute("""INSERT INTO journal(day,kind,ticker,qty,price,fees,note,token)
-                      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(token) DO NOTHING""",
-                   (day, kind, ticker.strip().upper(), qty, price, fees, note, token))
+        symbol = ticker.strip().upper()
+        if symbol and db.execute("""SELECT 1 FROM journal WHERE ticker=? AND kind='Broker balance'
+                                    AND day>?""", (symbol, day)).fetchone():
+            raise ValueError("Remove the later broker balance for this ticker before backdating.")
+        entry = db.execute("""INSERT INTO journal(day,kind,ticker,qty,price,fees,note,token)
+                              VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(token) DO NOTHING""",
+                           (day, kind, symbol, qty, price, fees, note, token))
         account(entries(db))
+        if entry.rowcount and symbol and day == today.isoformat():
+            db.execute("DELETE FROM records WHERE kind='intraday' AND key=?", (symbol,))
 
 
 def remove(db, entry_id):
     with db:
+        row = db.execute("SELECT day,ticker FROM journal WHERE id=?", (entry_id,)).fetchone()
+        if row and db.execute("""SELECT 1 FROM journal WHERE ticker=? AND kind='Broker balance'
+                                 AND (day>? OR (day=? AND id>?))""",
+                              (row["ticker"], row["day"], row["day"], entry_id)).fetchone():
+            raise ValueError("Remove the later broker balance for this ticker first.")
         db.execute("DELETE FROM journal WHERE id=?", (entry_id,))
         account(entries(db))
 

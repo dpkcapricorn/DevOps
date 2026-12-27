@@ -1,38 +1,47 @@
 """Turn disclosure slots into a whole-share worksheet, never a broker order."""
 
-from datetime import date
+from datetime import date, datetime
 
 import market
 from ledger import paise
 
 
-def marks(book, day, prices):
-    """Never use a price that predates the last transaction on the holding."""
-    out = {}
-    for x, p in book.holdings.items():
-        current = day >= p.last and prices.get(x, 0) > 0
-        out[x] = (prices[x], day) if current else (p.price, p.last)
-    return out
+def mark(x, position, day, prices, today, quote):
+    """Prefer the official close once published. Never mark from before the fill date."""
+    if quote:
+        stamp = datetime.fromisoformat(quote["asof"])
+        if stamp.date() == today and today.isoformat() >= position.last and (
+                today.isoformat() > day or not prices.get(x)):
+            return quote["price"], f"Yahoo · {stamp:%Y-%m-%d %H:%M:%S} IST"
+    if day >= position.last and prices.get(x, 0) > 0:
+        return prices[x], f"NSE close · {day}"
+    if position.from_balance:
+        return position.price, f"Cost estimate · {position.last}"
+    return position.price, f"Fill · {position.last}"
 
 
-def holdings(book, day, prices, today):
-    quotes = marks(book, day, prices)
+def holdings(book, day, prices, today, intraday=None):
+    quotes = intraday or {}
     rows = []
     for x, p in book.holdings.items():
-        close, asof = quotes[x]
-        value = p.qty * close
+        price, source = mark(x, p, day, prices, today, quotes.get(x))
+        value = p.cost if source.startswith("Cost estimate") else p.qty * price
         rows.append({"Ticker": x, "Shares": p.qty, "Average ₹": round(p.cost / p.qty / 100, 2),
-                     "Price ₹": close / 100, "Value ₹": value / 100, "P&L ₹": (value - p.cost) / 100,
+                     "Price ₹": price / 100, "Value ₹": value / 100, "P&L ₹": (value - p.cost) / 100,
                      "P&L %": round(100 * (value / p.cost - 1), 2),
                      "Days": (today - date.fromisoformat(p.since)).days,
-                     "Mark": asof if day >= p.last and prices.get(x) else f"Fill · {asof}"})
+                     "Mark": source})
     return rows
+
+
+def company_cap(settings):
+    return paise(settings["capital"]) * round(settings["cap"] * 100) // 10000
 
 
 def size(picks, prices, settings):
     """Size slots independently, pooling only rounding leftovers for expensive names."""
     budget = paise(settings["capital"])
-    cap = budget * round(settings["cap"] * 100) // 10000
+    cap = company_cap(settings)
     slots = settings["slots"] * 3
     # Round down first; reserve charges only if spare cash does not already cover them.
     investable = (budget - len(picks)) * 10000 // (10000 + round(settings["fee"] * 100))
@@ -68,6 +77,9 @@ def plan(months, day, prices, book, settings):
     if missing:
         raise ValueError("No current quote. Check renames, suspensions or corporate actions: "
                          + ", ".join(missing))
+    if any(p.from_balance and p.last > day for p in book.holdings.values()):
+        raise ValueError("Refresh prices for a closing date on or after the imported balances "
+                         "before planning trades. Invested cost is not a market quote.")
     newer = {x: p.price for x, p in book.holdings.items() if p.last > day}
     prices = prices | newer
     if not picks:
@@ -108,7 +120,8 @@ def plan(months, day, prices, book, settings):
         if not ranks:
             reason = "Outside current selection"
         elif not target:
-            reason = "Above company cap" if price > cap else "Insufficient slot budget"
+            reason = (f"One share exceeds ₹{cap / 100:,.2f} cap" if price > cap
+                      else "Insufficient slot budget")
         elif x in pooled:
             reason = "One share from spare cash"
         else:

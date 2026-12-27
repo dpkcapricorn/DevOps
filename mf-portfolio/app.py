@@ -1,13 +1,15 @@
 """Run with: python -m streamlit run app.py --server.address=127.0.0.1"""
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 
 import pandas as pd
 import streamlit as st
 
+import balances
 import ledger
 import market
+import research
 import strategy
 from downloads import spreadsheets
 
@@ -37,11 +39,12 @@ def metrics(items):
         col.metric(label, value)
 
 
-def table(rows, name, *, height="auto"):
+def table(rows, name, *, height="auto", visible=None):
     if not rows:
         st.caption("No matching records.")
         return
-    st.dataframe(rows, hide_index=True, height=height, width="stretch")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, height=height, width="stretch",
+                 column_order=visible)
     with st.expander("Export table", icon=":material/download:"):
         csv, xlsx = spreadsheets(rows)
         with st.container(horizontal=True):
@@ -67,7 +70,7 @@ def baseline():
     return market.seed()
 
 
-today = datetime.now(market.report.IST).date()
+today = market.now_ist().date()
 requested = market.report.previous_month(today).strftime("%Y-%m")
 seed = baseline()
 with ledger.connect() as db:
@@ -76,6 +79,7 @@ with ledger.connect() as db:
     months = seed["months"] | ledger.records(db, "month")
     marks = seed["quotes"] | ledger.records(db, "quote")
     plans = ledger.records(db, "plan")
+    insights = ledger.records(db, "research")
 
 book = ledger.account(events)
 latest = max(months)
@@ -85,7 +89,6 @@ month = months[latest]
 enough = market.sufficient(month, settings["coverage"])
 stale = (today - date.fromisoformat(day)).days > 3
 current = latest == requested and day >= today.replace(day=12).isoformat() and not stale
-positions = strategy.holdings(book, day, prices, today)
 checkpoints = ledger.history(events, marks)
 
 
@@ -130,6 +133,120 @@ def record_button():
     if st.button("Record transaction", icon=":material/add:", type="primary"):
         st.session_state.fill_token = uuid4().hex
         transaction()
+
+
+@st.dialog("Import broker balances", width="large")
+def import_balances():
+    st.caption("Paste your private snapshot here. It stays on this PC. Use the statement date, "
+               "number of stocks and total invested on the first line, then ticker, shares and "
+               "total invested per stock. Use spaces, without commas or ₹ signs.")
+    text = st.text_area("Broker snapshot", height=160, placeholder="2026-01-15 1 500.00\nABC 2 500.00")
+    if not text.strip():
+        return
+    try:
+        asof, targets = balances.parse(text, today)
+        rows, after = balances.preview(events, asof, targets)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    cost = sum(v for _, v in targets.values())
+    st.write(f"**{asof}** · {len(rows)} stocks · {money(cost)} invested")
+    st.dataframe(rows, hide_index=True, width="stretch")
+    changed = sum(r["Action"] != "Skip" for r in rows)
+    if not changed:
+        st.success("All pasted holdings match. Nothing to import.")
+        return
+    opening = 0
+    if not events:
+        opening = ledger.paise(st.number_input("Actual opening funds ₹ (recorded as a deposit)",
+                                               min_value=0.0, value=cost / 100, step=1.0))
+    st.caption(f"{changed} differences · {len(rows) - changed} unchanged · "
+               f"Cash after import: {money(after + opening)}")
+    if after + opening < 0:
+        st.error("Record the missing cash deposit first. Changing your limit does not add cash.")
+        return
+    st.warning("Only differences are recorded, as balances on the snapshot date, not individual "
+               "trade dates. Cost corrections also adjust cash. Check that your broker cost includes "
+               "the charges you want counted. Other tickers and prior journal entries stay in place.")
+    if st.button("Apply reviewed balances", type="primary"):
+        try:
+            with ledger.connect() as db:
+                balances.apply(db, events, asof, targets, opening)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            done(f"Imported {changed} differences. Use Refresh prices for the latest NSE close.")
+
+
+def research_controls(symbols, key):
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button("Refresh research", icon=":material/query_stats:", key=f"research-{key}"):
+            with st.spinner(f"Checking financials, daily prices and news for {len(symbols)} stocks…"):
+                updated = research.refresh(symbols, insights)
+                with ledger.connect() as db:
+                    for symbol, data in updated.items():
+                        ledger.save(db, "research", symbol, data)
+            done(f"Research checked for {len(updated)} stocks. Review dates and missing sources below.")
+        st.caption("Screener.in · Yahoo Finance · Google News India. Sends public symbols or "
+                   "company names only. Research never changes your trades or rankings.")
+    missing = [x for x in symbols if x not in insights]
+    if missing:
+        st.caption(f"{len(missing)} stocks not loaded yet. Refresh research to populate both pages.")
+    warnings = [x for x in symbols if any(v.get("failed") for v in insights.get(x, {}).values())]
+    if warnings:
+        st.warning("Some sources failed for " + ", ".join(warnings) +
+                   ". Last saved values are retained when available. Check individual dates below.")
+
+
+def research_table(rows, key, height="auto"):
+    enriched = research.enrich(rows, insights)
+    columns = list(rows[0])
+    offset = columns.index("Ticker") + 1
+    extra = ["P/E", "ROE %", "RSI 14", "Headline tone"]
+    if any(r["Ticker"] in insights for r in rows) and st.checkbox(
+            "Show all research columns", key=f"show-research-{key}"):
+        extra = list(dict.fromkeys(k for row in enriched for k in row
+                                   if k not in columns and k != "Research"))
+    columns[offset:offset] = extra
+    table(enriched, key, height=height, visible=columns + ["Research"])
+    st.caption("Exports include all indicators. Research shows the technical close date or failed "
+               "sources. Blank metrics mean unavailable, not zero.")
+    st.subheader("Stock research")
+    symbol = st.selectbox("Inspect stock", [r["Ticker"] for r in rows], key=f"inspect-{key}")
+    data = insights.get(symbol, {})
+    f, t, n = (data.get(k, {}) for k in ("fundamentals", "technicals", "news"))
+    company = f.get("company") or t.get("company") or symbol
+    st.text(company)
+    left, right = st.columns(2)
+    for col, section, title in ((left, f, "Fundamentals"), (right, t, "Technicals")):
+        with col:
+            st.markdown(f"**{title}**")
+            if section.get("failed"):
+                st.warning("Refresh failed. Any displayed data is cached.")
+            if section.get("metrics"):
+                if section is f:
+                    source = "Consolidated" if "/consolidated/" in f["url"] else "Standalone"
+                    st.caption(f"{source} · Quarter: {f['quarter'] or '—'} · Balance: {f['balance'] or '—'}")
+                else:
+                    st.caption(f"Close {t['day']} · {t['sessions']} sessions available (up to one year)")
+                values = [{"Indicator": k, "Value": f"{v:,.2f}" if v is not None else "—"}
+                          for k, v in section["metrics"].items()]
+                st.dataframe(values, hide_index=True, width="stretch", height=320)
+                st.caption(f"Checked {section['checked']} IST")
+                st.link_button("Financial statements" if section is f else "Price history", section["url"])
+            else:
+                st.caption("No saved data. Try Refresh research.")
+    st.markdown("**News & headline tone**")
+    if n.get("failed"):
+        st.warning("News refresh failed. Any displayed headlines are cached.")
+    if n.get("checked"):
+        st.caption(f"{n['tone']} · Checked {n['checked']} IST · Up to six recent headlines in 30 days. "
+                   "Simple keyword counts, not article analysis or a buy/sell signal.")
+    for index, item in enumerate(n.get("items", [])):
+        label = {1: "Positive", 0: "Mixed / neutral", -1: "Negative"}[item["score"]]
+        st.caption(f"{item['published']} IST · {item['source']} · {label}")
+        st.link_button(item["title"], item["url"], key=f"news-{key}-{symbol}-{index}")
+    st.link_button("Search Google News", n.get("url") or research.news_url(company))
 
 
 def coverage(data):
@@ -177,6 +294,41 @@ def refresh_panel():
         done(f"{selected} disclosures saved. Broker holdings and previous plans were not changed.")
 
 
+def refresh_intraday(now):
+    quotes = market.intraday(book.holdings)
+    with ledger.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = ledger.records(db, "intraday")
+        for ticker, quote in quotes.items():
+            if quote["asof"] > previous.get(ticker, {}).get("asof", ""):
+                ledger.save(db, "intraday", ticker, quote)
+    st.session_state.price_check = now
+    st.session_state.unavailable = sorted(book.holdings.keys() - quotes.keys())
+    return len(quotes)
+
+
+def refresh_prices():
+    # A delayed or unavailable closing file must not block intraday valuation.
+    closing_day = day
+    messages = []
+    with st.spinner("Checking public prices…"):
+        try:
+            asof, data = market.prices(today)
+            write("quote", asof, data)
+            closing_day = max(day, asof)
+            messages.append(f"NSE close: {closing_day} IST.")
+        except Exception as exc:
+            st.session_state.close_error = f"NSE close not refreshed; keeping {day}. {exc}"
+        now = market.now_ist()
+        if (book.holdings and closing_day < today.isoformat()
+                and now.weekday() < 5 and now.time() >= time(9, 15)):
+            count = refresh_intraday(now)
+            messages.append(f"Public intraday quotes: {count}/{len(book.holdings)}.")
+    if messages:
+        st.session_state.price_status = " ".join(messages)
+    st.rerun()
+
+
 def sidebar():
     with st.sidebar:
         st.markdown("## :material/account_balance_wallet: Fund Ledger")
@@ -197,40 +349,67 @@ def sidebar():
         if not current or not enough:
             st.warning("Historical preview · refresh before acting.")
         if st.button("Refresh prices", icon=":material/refresh:", width="stretch"):
-            try:
-                with st.spinner("Loading public NSE files…"):
-                    asof, data = market.prices(today)
-                write("quote", asof, data)
-                done(f"NSE prices saved for {asof} IST.")
-            except Exception as exc:
-                st.error(f"Prices not updated: {exc}")
+            refresh_prices()
+        st.caption("Public quotes · No broker API needed. Only ticker symbols are sent to Yahoo Finance.")
         with st.expander("Monthly data", icon=":material/calendar_month:"):
             refresh_panel()
-        st.caption("Manual fills only · No broker connection")
+        st.caption("Manual trades only · No orders sent")
     return page
 
 
-def overview():
-    st.title("Portfolio")
-    st.caption("Actual holdings from your journal. Planning capital and recommendations never count as trades.")
+def portfolio_values(auto):
+    now = market.now_ist()
+    last = st.session_state.get("price_check")
+    if (auto and now.weekday() < 5 and time(9, 15) <= now.time() < time(15, 45)
+            and day < now.date().isoformat() and (not last or now - last >= timedelta(minutes=4))):
+        refresh_intraday(now)
+    with ledger.connect() as db:
+        quotes = ledger.records(db, "intraday")
+    positions = strategy.holdings(book, day, prices, now.date(), quotes)
     invested = sum(p.cost for p in book.holdings.values())
     market_value = sum(ledger.paise(row["Value ₹"]) for row in positions)
     unrealised = market_value - invested
     metrics([("Account value", money(market_value + book.cash)), ("Cash", money(book.cash)),
              ("Unrealised P&L", money(unrealised)), ("Realised P&L", money(book.realised))])
-    with st.container(horizontal=True, vertical_alignment="center"):
-        record_button()
-        st.caption(f"Net deposits {money(book.funded)}   ·   Open cost {money(invested)}"
-                   f"   ·   Charges {money(book.fees)}")
+    st.caption(f"Net deposits {money(book.funded)}   ·   Open cost {money(invested)}"
+               f"   ·   Charges {money(book.fees)}")
     if positions:
         st.subheader("Holdings")
+        st.caption("Public prices may be delayed. Mark shows the source and quote time in IST. "
+                   "P&L is measured against your actual average cost, including recorded fees.")
+        if day < now.date().isoformat():
+            missing = [s for s in st.session_state.get("unavailable", []) if s in book.holdings]
+            if missing:
+                st.warning("No new public quote for " + ", ".join(missing) +
+                           ". Check the saved price or fill shown under Mark.")
+            delayed = [r["Ticker"] for r in positions if r["Mark"].startswith("Yahoo") and
+                       now - datetime.fromisoformat(quotes[r["Ticker"]]["asof"]) > timedelta(minutes=20)]
+            if delayed:
+                st.warning("Quotes over 20 minutes old: " + ", ".join(delayed) + ".")
         for ticker in sorted(book.holdings.keys() & month["actions"].keys()):
             st.warning(f"{ticker}: {latest} share multiplier ×{month['actions'][ticker]}. "
                        "Reconcile with the broker if held on the ex-date. No automatic adjustment.")
         if any(r["Mark"].startswith("Fill") for r in positions):
-            st.warning("Some values use the last fill instead of a current close. Check prices and corporate actions.")
-        table(positions, "holdings")
-    else:
+            st.warning("Fill means no usable public price yet. Use Refresh prices or check the NSE ticker.")
+        if any(r["Mark"].startswith("Cost estimate") for r in positions):
+            st.warning("Imported balances without a recent quote are valued at cost. "
+                       "Use Refresh prices before relying on P&L.")
+        research_table(positions, "holdings")
+
+
+def overview():
+    st.title("Portfolio")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        record_button()
+        if st.button("Import balances", icon=":material/file_upload:"):
+            import_balances()
+        auto = bool(book.holdings) and st.toggle(
+            "Auto-refresh every 5 minutes", help="Public portfolio quotes only, weekdays "
+            "9:15 AM–3:45 PM IST while this page is open. Quotes can be delayed.")
+    if book.holdings:
+        research_controls(list(book.holdings), "holdings")
+    st.fragment(run_every="5m" if auto else None)(portfolio_values)(auto)
+    if not book.holdings:
         st.info("Start with a deposit, then record purchases after they fill at your broker. "
                 "Review proposed quantities under Monthly actions.")
         st.subheader("Current selection")
@@ -253,8 +432,8 @@ def overview():
 def actions():
     st.title("Monthly actions")
     coverage(month)
-    st.caption("Compare your actual shares with the current strategy. Prior ranks use the same settings. "
-               "Figures are indicative, not broker orders.")
+    st.caption(f"Every holding is compared with the {latest} selection, including previous months’ buys. "
+               "Targets use closing prices or newer fills, not intraday moves. Prior ranks use the same settings.")
     if not enough:
         st.error("Coverage below your minimum. Fetch and review a more complete month.")
         return
@@ -278,16 +457,22 @@ def actions():
         st.warning("The price file is more than three days old. Check for a newer close.")
     if any(p.last > day for p in book.holdings.values()):
         st.warning("For trades after the last close, this worksheet uses your last fill price. "
-                   "Refresh prices before trading.")
-    st.caption("EXIT and TRIM release cash; ADD and BUY require cash. HOLD keeps the current share count. "
-               "CASH means no affordable allocation. Review flags never force a sale.")
-    table(rows, "actions", height=500)
+                   "See Portfolio for intraday prices.")
+    cap = strategy.company_cap(settings)
+    st.info(f"Company limit: {settings['cap']:g}% of {money(ledger.paise(settings['capital']))} "
+            f"= {money(cap)}. CASH means a ranked pick cannot fit as a whole share under the cap "
+            "or available allocation. It is not a sell signal.")
+    st.caption("HOLD keeps your shares. BUY or ADD increases them. TRIM reduces them. EXIT means "
+               "the stock dropped out or its target is now zero. Check the reason before trading.")
+    research_controls([r["Ticker"] for r in rows], "actions")
     with st.container(horizontal=True):
         if st.button("Save plan snapshot", disabled=not current, icon=":material/bookmark:"):
             stamp = datetime.now(market.report.IST).isoformat(timespec="microseconds")
-            write("plan", stamp, result | {"coverage": month["coverage"]})
+            write("plan", stamp, result | {"coverage": month["coverage"],
+                                         "rows": research.enrich(rows, insights)})
             done("Saved an immutable plan in History. No fills recorded.")
         record_button()
+    research_table(rows, "actions", height=500)
     st.caption("Confirm quantities and fills with your broker. Verify split, bonus and merger entries before trading.")
 
 
@@ -322,7 +507,7 @@ def journal():
         st.info("Your local account has no recorded transactions.")
         return
     rows = [{"ID": e["id"], "Date": e["day"], "Type": e["kind"], "Ticker": e["ticker"],
-             "Shares": e["qty"], "Price or cash ₹": e["price"]/100,
+             "Shares": e["qty"], "Price, cash or total basis ₹": e["price"]/100,
              "Fees ₹": e["fees"]/100, "Note": e["note"]} for e in reversed(events)]
     table(rows, "journal")
     with st.expander("Correct an entry"):
@@ -346,7 +531,8 @@ def journal():
 
 def history():
     st.title("History & backtest")
-    view = st.segmented_control("View", ["Transactions", "Performance", "Saved plans", "Backtest"],
+    view = st.segmented_control("View", ["Transactions", "Performance", "Saved plans", "Backtest",
+                                         "Entry & holding"],
                                 default="Transactions", label_visibility="collapsed")
     if view == "Transactions":
         journal()
@@ -380,6 +566,73 @@ def history():
         table(frame.round(2).to_dict("records"), "performance")
     elif view == "Backtest":
         backtest()
+    elif view == "Entry & holding":
+        entry_study()
+
+
+def entry_study():
+    import replay
+    import timing
+
+    st.subheader("Buy now or wait? · Fixed baskets")
+    st.caption("Each month starts a separate basket of up to five stocks per fund category. "
+               "No monthly replacements. Results are historical frequencies, not forecasts.")
+    st.info("The archive lacks exact publication times. The 11th and 12th assume the picks were "
+            "known before that close. For an evening review, use the next close after the 12th review.")
+    a, b, c = st.columns(3)
+    anchor = a.selectbox("First possible entry", timing.ANCHORS, index=2)
+    scope = b.selectbox("Basket", ["All · equal slots", "All · whole shares", *replay.CATEGORIES])
+    fee = c.number_input("Trading cost per side %", 0.0, 5.0, float(settings["fee"]), step=0.05)
+    choices = replay.months()
+    start, end = st.select_slider("Entry months", choices, value=(choices[0], choices[-1]))
+    whole = scope == "All · whole shares"
+    category = scope if scope in replay.CATEGORIES else "All"
+    if whole:
+        st.caption(f"Fresh {money(ledger.paise(settings['capital']))} per basket · "
+                   f"{settings['cap']:g}% company cap · "
+                   f"same-session pooling {'on' if settings['flexible'] else 'off'}. "
+                   "Uninvested money earns zero. No trades are recorded.")
+    else:
+        st.caption("Equal slots use fractional shares to isolate the picks. Vacancies stay in cash. "
+                   "Choose All · whole shares to use your budget and company cap.")
+    rows = timing.study(timing.ANCHORS.index(anchor), category, fee, settings if whole else None,
+                        start, end)
+    summary = timing.summarize(rows)
+    immediate = [r for r in summary if r["Entry rule"] == "Immediate"]
+    st.markdown("#### Buy immediately · 1 to 6 months")
+    ref = ("equal parts Nifty 100, Midcap 150 and Smallcap 250" if category == "All" else
+           market.INDEX[replay.CATEGORIES.index(category)])
+    st.caption(f"Benchmark: {ref}. Positive means strictly above zero after both fees. "
+               "Later entries have fewer completed exits. Overlapping baskets are not independent.")
+    frame = pd.DataFrame(immediate).drop(columns=["Entry rule", "vs immediate (pp)", "Beat immediate %"])
+    table(frame.round(2).to_dict("records"), "fixed-baskets")
+    st.markdown("#### Compare entry rules")
+    horizon = st.radio("Months from the reference date", [r["Months"] for r in immediate],
+                       horizontal=True)
+    comparison = [r for r in summary if r["Months"] == horizon]
+    best = max(comparison, key=lambda row: row["Mean %"])
+    st.write(f"Highest historical mean: **{best['Entry rule']}** ({best['Mean %']:+.2f}%). "
+             f"{best['Profitable']} of {best['Baskets']} baskets gained; "
+             f"lowest return: {best['Worst %']:+.2f}%.")
+    st.caption("Same picks, reference dates and exits. Waiting leaves less time invested. "
+               "The difference is in percentage points (pp); Beat immediate counts strictly better baskets.")
+    columns = ["Entry rule", "Positive %", "Mean %", "vs immediate (pp)", "Beat immediate %",
+               "Median %", "Worst %", "Beat benchmark %", "Beat Nifty 50 %", "Avg stocks"]
+    table(pd.DataFrame(comparison)[columns].round(2).to_dict("records"), "entry-comparison")
+    with st.expander("How entries and exits work"):
+        st.markdown("""
+- **Immediate** buys at the reference close. **Wait 5 sessions** buys five trading sessions later.
+- **2% pullback** waits for a close at least 2% below the reference. **Above 20-day average**
+  needs a close above its 20-session mean. **5-day breakout** needs a close above the previous five closes.
+- Each stock is checked separately, from the reference through session 8. Buy at the **next**
+  close after a signal, or at session 10 if none occurs. No future close is used to trigger a trade.
+- Exit on the corresponding monthly reference date, moving holidays forward. Entry-month filters
+  do not truncate later exits. History ends in December 2026. No dividends, taxes or separate
+  slippage; corporate actions are approximate. See `data/README.md` for sources and limitations.
+""")
+    with st.expander("All horizons and individual baskets · CSV / Excel"):
+        table(pd.DataFrame(summary).round(3).to_dict("records"), "timing-summary", height=300)
+        table(pd.DataFrame(rows).round(4).to_dict("records"), "timing-baskets", height=320)
 
 
 def backtest():
@@ -437,12 +690,16 @@ def preferences():
                "This app does not request broker credentials or place orders.")
     st.markdown("Sources: [AMFI](https://www.amfiindia.com/spages/NAVAll.txt) · "
                 "[AMC archive](https://github.com/captn3m0/india-mutual-funds-info/releases) · "
-                "[NSE](https://www.nseindia.com/all-reports) · "
+                "[NSE](https://www.nseindia.com/all-reports) · [Yahoo Finance](https://finance.yahoo.com/) · "
                 "[Fund Tracker India](https://fundtrackerindia.com/categories) · "
                 "[Tapetide](https://tapetide.com/insight/reports/bonus-shares-stock-splits/2026)")
 
 
 page = sidebar()
+if "price_status" in st.session_state:
+    st.info(st.session_state.pop("price_status"))
+if "close_error" in st.session_state:
+    st.warning(st.session_state.pop("close_error"))
 if "notice" in st.session_state:
     st.success(st.session_state.pop("notice"))
 {"Portfolio": overview, "Monthly actions": actions, "Fund activity": activity,

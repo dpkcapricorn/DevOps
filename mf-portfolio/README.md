@@ -21,6 +21,95 @@ submission. The starting selection is **November 2026**, priced at the
    printed there (normally `http://127.0.0.1:8501`). Stop with Ctrl+C.
    Start the same way next time. If you move the folder, recreate `.venv/`.
 
+## Update an existing Windows installation
+
+1. In the old app, check **Settings → Local data** for the exact database
+   path. Stop the terminal with Ctrl+C. Copy `portfolio.sqlite3` to a safe
+   backup folder. The default location is `%USERPROFILE%\.mf-portfolio\`.
+2. Extract the new ZIP into a **different** folder. Leave the old installation
+   and database in place. Double-click the new `start.bat` under the same
+   Windows account. If you set `MF_PORTFOLIO_HOME`, use the same absolute path.
+3. Confirm your holdings, cash and saved plans before making new entries.
+   No migration or re-entry is required. If it opens empty, stop and
+   compare the two **Local data** paths; do not re-enter any trades.
+
+### Reconcile a broker snapshot (optional)
+
+Go to **Portfolio → Import balances**. Paste a header (statement date in IST,
+stock count, total invested in rupees) followed by one line per NSE ticker
+(ticker, whole shares, **total invested**, not market value or unit price).
+Use plain numbers without commas. For example, with fictional tickers:
+
+```text
+2026-01-15 2 510.75
+ABC 2 310.75
+XYZ 1 200.00
+```
+
+Press Ctrl+Enter to preview. Check the cost basis, charges and remaining cash
+before clicking **Apply reviewed balances**. Matching positions are skipped,
+unlisted tickers are untouched and new shares or cost corrections change cash
+by the difference. Only an empty journal can add opening funds here. If the
+journal has later transactions, fewer shares are reported or cash is short,
+reconcile with your broker first. No sales or proceeds are inferred.
+
+These are dated **Broker balance** entries, not executions. The journal shows
+total basis for each such entry. Existing first-purchase dates are retained;
+for new positions, holding days start at the snapshot. Earlier trades and
+charges are not reconstructed. Click **Refresh prices**; until a usable quote
+is available, imported balances show cost estimates. Do not enter the same
+buys again. To replace a balance with actual fills, remove that balance first.
+Older app versions cannot read these entries; restore the pre-import backup
+before rolling back.
+
+## Stock research
+
+On **Monthly actions**, click **Refresh research** for all recommendations
+and open positions. On **Portfolio**, the same button checks holdings only.
+Both pages share a local cache. Only public tickers or company names are sent
+to the data providers. This refresh is separate from **Refresh prices**.
+P/E, ROE, RSI and headline tone appear next to each ticker. Use **Show all
+research columns**, **Inspect stock** and the source links for detail.
+CSV, Excel and newly saved plans include the available metrics.
+
+- **Screener.in**: consolidated or standalone financials, valuation, dividend
+  yield, return ratios, EPS, margins and debt/equity (borrowings divided by
+  equity capital plus reserves). Quarterly growth uses a positive year-ago
+  comparison. Check the statement period and basis, especially for banks.
+- **Yahoo Finance**: up to one year of daily NSE closes, excluding today's
+  session before 3:30 PM IST. Includes 20/50/200-session averages, Wilder RSI
+  (14), MACD (12/26/9), 21/63-session returns, closing range and relative
+  volume. Short histories leave some indicators blank.
+- **Google News India**: up to six matching English headlines from the last
+  30 days. Each headline scores +1 or −1 for positive or negative keywords,
+  zero for both or neither. The sign of their sum gives the displayed tone.
+  This is not article analysis; matches can be wrong or miss context.
+
+Check the displayed dates. A failed source retains its last successful data
+with a warning. Missing values are not zeros. Research does not affect
+the selection, sizing, P&L or backtests.
+
+## Intraday portfolio prices
+
+Click **Refresh prices** in the sidebar. The app checks the official NSE close.
+On weekdays from 9:15 AM IST, until today's closing file is available, it
+also requests public NSE quotes for held tickers from Yahoo Finance. No broker
+API is required. Only the ticker is included in each quote request, never
+quantities, cash, notes or purchase prices.
+
+On **Portfolio**, turn on **Auto-refresh every 5 minutes** to check public
+quotes while the page stays open (weekdays 9:15 AM–3:45 PM IST). This
+optional switch is off by default. Quotes can be delayed or missing, especially
+on holidays. The **Mark** column shows the source and IST time or date. If a
+request fails, the app retains an available same-day quote or a usable official
+close. **Fill** means it has neither since the trade date; it uses your last
+recorded price instead. Check with your broker before placing orders.
+
+Intraday quotes change the displayed holdings value and unrealised P&L, not
+your cash, trade history, saved plans or monthly targets. Once the market
+closes, click **Refresh prices** again after the NSE file is published to
+save the official closing checkpoint for performance history.
+
 ## Monthly checklist
 
 Review on the first NSE trading day **on or after the 12th, around 7 PM IST**.
@@ -39,7 +128,9 @@ archive, supplemental comparisons or closing prices are ready.
    charges, coverage and review alerts. Set **Maximum investment ₹ → Update
    limit** in the sidebar whenever your budget changes. It means the desired
    total allocation, including shares already held. It does not add cash.
-4. **Monthly actions** compares target shares with your actual holdings. Save a
+4. **Monthly actions** rechecks every open holding, including last month's
+   positions, after you save new disclosures. HOLD keeps your share count,
+   ADD or TRIM adjusts it, and EXIT means the new target is zero. Save a
    plan before trading. A snapshot records the worksheet and settings; it never
    changes your account. Share quantities use the latest saved close, or a
    labelled more recent fill. Check live prices, events and settled cash at your
@@ -68,6 +159,12 @@ includes estimated charges and assumes projected sales fill. Changing a limit
 can also create trims or exits. Stocks outside the new selection are marked
 EXIT; profit and selling alerts alone never force a sale.
 
+For example, with a ₹15,000 planning limit and a 10% cap, the most the
+worksheet can allocate to one company is ₹1,500. If even one share costs
+more, an unowned selection shows CASH. That is a budget constraint, not a
+negative assessment of the stock. A held stock with a zero target shows
+EXIT instead; check the reason, which may be sizing rather than a rank change.
+
 Actual P&L uses weighted-average cost and your entered fees, not tax lots.
 Account returns treat net deposits/withdrawals as start-of-interval flows.
 The first checkpoint includes earlier trades; the equal-weight Nifty 100,
@@ -80,6 +177,30 @@ The offline **Backtest** is a separate [96-month historical replay](data/README.
 with 1–5 picks per category, adjustable dates, costs and cap, no rounding-cash
 pooling and a simulated final sale. Use a 100% company cap to reproduce the
 original uncapped study. It is not a forecast or the return of your account.
+
+### Should I buy immediately or wait?
+
+Go to **History & backtest → Entry & holding**. This offline study keeps
+each month's original picks for one through six months, rather than replacing
+them at the next review. It never changes your ledger or recommended trades.
+
+1. Choose an entry date. The 11th and 12th are hypothetical: the archive does
+   not tell us when every fund published. For an evening review, the default
+   uses the next trading session's close.
+2. Choose **All · equal slots** to study the picks regardless of share price,
+   **All · whole shares** for your investment limit and cap, or one fund
+   category. Set fees and the range of starting months. Later exits can
+   extend beyond that range, up to December 2026.
+3. Compare profitable baskets with the separate Nifty 50 and mandate benchmark
+   win rates. Pick a horizon to compare an immediate purchase, a five-session
+   wait, a 2% dip, the 20-day average and a five-day breakout. All rules use
+   the same exit dates. Expand the results for CSV or Excel downloads.
+
+Example: at ₹15,000, a 10% company cap, pooling on and 0.15% each side,
+the next-session one-month test made money in 69/96 starts but beat Nifty 50
+in only 50/96. Average return was 1.30% versus 2.14% for fractional slots.
+Neither these overlapping observations nor the highest historical mean
+guarantees future performance. See [method and data](data/README.md#fixed-baskets-and-entry-timing).
 
 ## Private data, backups and GitHub
 
